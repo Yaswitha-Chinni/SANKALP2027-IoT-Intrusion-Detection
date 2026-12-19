@@ -1,0 +1,178 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Random Splits Hide Temporal Failure: An Evaluation-Validity Study of ML Intrusion Detection on an IoT Flow Capture, with a Safety-Gated Response Pipeline}
+
+\author{\IEEEauthorblockN{Chinni Yaswitha}
+\IEEEauthorblockA{\textit{Dept.\ of Artificial Intelligence and Machine Learning} \\
+\textit{Kakatiya Institute of Technology and Science}\\
+Warangal, Telangana, India \\
+EMAIL-ADDRESS-HERE}
+}
+
+\maketitle
+
+\begin{abstract}
+Machine-learning intrusion detectors are routinely reported on randomly split data, which lets near-identical neighbouring flow windows from the same capture fall on both sides of the split. We measure how much this inflates results on CICIoT2023, using 198,578 order-preserving flow windows from 34 traffic types. We compare a stratified random split with two order-preserving protocols---a per-capture chronological split and a segment-held-out split---for logistic regression, random forest and histogram gradient boosting. Random splits overstate 8-class macro-F1 by 0.016 to 0.045 (seed variation $\le$0.005); the stronger the model, the larger the overstatement, and the ranking of the two tree ensembles reverses. The aggregate hides concentrated failure: DoS recall falls from 0.655 to 0.334, and DoS-TCP-Flood from 0.75 to 0.16. A control that trains on the immediate past nearly matches random-split performance (0.745 vs.\ 0.753), so the degradation tracks temporal distance rather than a single leakage mechanism, while removing the 2.6\% exact duplicates changes little. We also evaluate a three-way safety gate (allow / human review / auto-block) calibrated on validation data. Both calibrations meet a 1\% aggregate miss budget on the final block (1.08\% and 0.65\%), but the misses concentrate in a few stealthy types (e.g., 14.8\% vs.\ 9.0\% for OS scanning depending on the validation protocol). CICIoT2023 ships no wall-clock timestamps, so ``time'' here means capture order; all code is released for reproduction.
+\end{abstract}
+
+\begin{IEEEkeywords}
+intrusion detection, IoT security, evaluation validity, temporal evaluation, data leakage, CICIoT2023, selective classification
+\end{IEEEkeywords}
+
+\section{Introduction}
+Learned network intrusion detectors are usually evaluated by shuffling a flow dataset and holding out a random fraction. Flow records produced by a sliding aggregation over one packet capture are strongly autocorrelated: adjacent windows differ by a few packets. A random split therefore places near-neighbours of every test record in the training set, while a deployed detector will face traffic that comes after its training data. Prior work on security-ML warns that such spatial and temporal bias produces unrealistically optimistic results~\cite{arp2022,pendlebury2019}, and that leakage is a recurring cause of irreproducible ML results~\cite{kapoor2023}. IDS benchmarks have repeatedly been shown to carry artefacts of their construction~\cite{tavallaee2009,engelen2021}.
+
+This paper asks a narrow, measurable question on a modern IoT benchmark, CICIoT2023~\cite{neto2023}: \emph{how much does the evaluation protocol change what we conclude about a detector, and where does the change concentrate?} We then ask a deployment-facing follow-up: if a detector is wrapped in a safety gate that auto-blocks, escalates or allows traffic, does a gate calibrated on an optimistic validation set keep its promises on later traffic?
+
+\textbf{Contributions.}
+\begin{enumerate}
+\item A controlled comparison of random, chronological and segment-held-out protocols on 198,578 order-preserving windows over 34 traffic types and three model families, with seed variation and bootstrap intervals (Sec.~\ref{sec:results}).
+\item Evidence that the aggregate gap (0.016--0.045 macro-F1) is dominated by a handful of attack types (DoS floods and some web attacks), and that the ordering of two strong models can reverse (Sec.~\ref{sec:results}).
+\item A control showing the degradation tracks temporal distance between training data and test block, and a duplicate-removal ablation showing duplicates are not the explanation here (Sec.~\ref{sec:results}).
+\item An offline evaluation of a three-way safety gate calibrated on random vs.\ chronological validation, reporting aggregate and per-type miss rates (Sec.~\ref{sec:gate}).
+\end{enumerate}
+
+\section{Related Work}
+\textbf{Evaluation pitfalls in security ML.} Arp et al.\ catalogue recurring pitfalls, including sampling and temporal bias~\cite{arp2022}. TESSERACT showed that time-aware evaluation sharply lowers malware-classifier performance relative to random splits~\cite{pendlebury2019}. Kapoor and Narayanan taxonomise leakage across ML-based science~\cite{kapoor2023}.
+
+\textbf{IDS dataset quality.} Tavallaee et al.\ found heavy record redundancy in KDD Cup 99 and proposed a deduplicated version~\cite{tavallaee2009}; Engelen et al.\ corrected labelling and flow-construction errors in CICIDS2017~\cite{engelen2021}. CICIoT2023 was built from 105 IoT devices with 33 attacks in seven categories and ships per-capture CSV files~\cite{neto2023}.
+
+\textbf{Drift and selective prediction.} Concept drift is a standard concern for deployed learners~\cite{gama2014}. Reject-option classification~\cite{chow1970} and selective classification~\cite{geifman2017} motivate our gate, which defers uncertain flows to a human instead of forcing an automatic decision.
+
+\section{Data and Evaluation Protocols}
+\subsection{Data}
+We use the per-capture CSV release of CICIoT2023: 309 files, one traffic type per folder (1 benign, 33 attack), 39 numeric features per flow window (header length, rates, flag counts, protocol indicators, size statistics, inter-arrival time, variance). The release contains no label column (the folder name is the label) and \emph{no timestamp}. Rows within a file are in capture order, and large captures are split into numbered segments (e.g., \texttt{DDoS-ICMP\_Flood1..26}). We take capture order as our time axis: segment index, then row position. This assumes that the dataset authors numbered segments in capture order; we could not verify this independently, and we discuss the consequences in Sec.~\ref{sec:limits}.
+
+Labels are the eight classes of the dataset paper: Benign, DDoS, DoS, Mirai, Recon, Web-based (including backdoor, browser hijacking, command/SQL injection, XSS, upload), Brute-force, Spoofing.
+
+\textbf{Subsampling.} The raw data is 8.9 GB. We stream the archive and keep an \emph{order-preserving systematic subsample}: at most 4,000 windows per file, then at most 6,000 per attack type (36,000 for benign), taken at even stride along the capture order. Striding \emph{reduces} the adjacency that causes leakage, so our random-split inflation is, if anything, a conservative estimate. The final table has 198,578 windows (Benign 36,000; DDoS 68,000; DoS 24,000; Web 20,316; Recon 18,262; Mirai 18,000; Spoofing 10,000; Brute-force 4,000). Twelve infinite values (all in \emph{Rate}) were replaced by that column's largest finite value; NaNs (125 cells) were set to 0.
+
+\subsection{Protocols}
+All protocols use a 70/15/15 train/validation/test division and are \emph{stratified by traffic type}, so every one of the 34 types appears in all three parts. This keeps the comparison about ordering, not about missing classes.
+\begin{itemize}
+\item \textbf{R (random):} stratified random split, 3 seeds.
+\item \textbf{T (chronological):} for each traffic type, windows are sorted by capture order; the first 70\% train, the next 15\% validate, the last 15\% test.
+\item \textbf{S (segment-held-out):} for types with $\ge$3 capture segments, whole segments are assigned to train/val/test in order; other types fall back to T.
+\item \textbf{P (past-only control):} the pool of T's train and validation periods is split at random into train/validation; the test block is T's final block. This isolates ``train on the immediate past with random validation'' from T's temporal gap.
+\end{itemize}
+
+\section{Models and Safety Gate}
+\textbf{Models.} Logistic regression (LR; signed-log and standard scaling, 1000 iterations), random forest (RF; 60 trees), and histogram gradient boosting (HGB; 100 iterations, learning rate 0.1), all from scikit-learn~\cite{pedregosa2011} with default settings otherwise. We did not tune hyper-parameters: the aim is a fair comparison of protocols, not the best detector.
+
+\textbf{Gate.} From the model's class probabilities we form an attack score $s=1-P(\text{Benign})$. Flows with $s<t_{lo}$ are \emph{allowed}, flows with $s\ge t_{hi}$ are \emph{auto-blocked}, and the rest go to \emph{human review}. On the validation set, $t_{hi}$ is the smallest threshold whose auto-block precision is $\ge$0.99, and $t_{lo}$ is the largest threshold that allows at most 1\% of validation attacks. We then report, on the test block, the auto-block/review/allow shares, the false-block rate (benign auto-blocked), and the missed-attack rate (attacks allowed).
+
+\section{Results}\label{sec:results}
+\subsection{Aggregate effect of the protocol}
+Table~\ref{tab:main} and Fig.~\ref{fig:protocols} show 8-class macro-F1. Under random splits, seed-to-seed standard deviation is at most 0.005, so the gaps to T (0.016, 0.029, 0.045) and to S (0.009, 0.027, 0.044) exceed seed noise for RF and HGB; for LR the gap to T is about four times the seed standard deviation and the gap to S is about twice. The overstatement \emph{grows with model strength}: LR $<$ RF $<$ HGB. Under R, HGB outranks RF by 0.011 (about two seed standard deviations); under T, RF edges HGB by 0.005, within overlapping bootstrap intervals (RF 0.707--0.720; HGB 0.702--0.715). We therefore read the reversal as suggestive, not conclusive. Bootstrap intervals resample windows as if independent, so they are optimistic.
+
+\begin{table}[t]
+\caption{Test macro-F1 (8 classes) by protocol. R: mean $\pm$ s.d.\ over 3 seeds; S, T: single run. $\Delta$ = R $-$ protocol.}
+\label{tab:main}
+\centering
+\begin{tabular}{lccccc}
+\toprule
+Model & R & S & T & $\Delta_S$ & $\Delta_T$ \\
+\midrule
+LR  & .638$\pm$.004 & .629 & .622 & .009 & .016 \\
+RF  & .743$\pm$.005 & .716 & .713 & .027 & .029 \\
+HGB & .753$\pm$.003 & .710 & .709 & .044 & .045 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{fig_protocols.pdf}
+\caption{Macro-F1 by model and protocol (error bars: seed s.d. for R).}
+\label{fig:protocols}
+\end{figure}
+
+\subsection{Where the failure concentrates}
+The aggregate hides an uneven loss (Table~\ref{tab:cat}, Fig.~\ref{fig:pertype}). For HGB, DoS recall falls from 0.655 to 0.334 and Web-based from 0.681 to 0.548. At the traffic-type level, DoS-TCP-Flood drops from 0.75 to 0.16, DoS-UDP-Flood from 0.69 to 0.21, CommandInjection from 0.82 to 0.46 and BrowserHijacking from 0.66 to 0.35; 5 of 34 types lose more than 0.15, while 13 types improve slightly. Not everything degrades: DDoS, Mirai and Benign are stable or better under T (benign recall 0.879 under R vs.\ 0.924 under T). Some weakness predates the protocol: DoS-SYN-Flood is poorly recognised even under R (0.27), reflecting the well-known DoS/DDoS confusability in flow features.
+
+\begin{table}[t]
+\caption{HGB per-class recall, random (R, mean of 3 seeds) vs.\ chronological (T).}
+\label{tab:cat}
+\centering
+\begin{tabular}{lcc|lcc}
+\toprule
+Class & R & T & Class & R & T \\
+\midrule
+Benign & .879 & .924 & Recon & .565 & .513 \\
+BruteForce & .376 & .473 & Spoofing & .778 & .737 \\
+DDoS & .922 & .934 & Web & .681 & .548 \\
+DoS & .655 & .334 & Mirai & .996 & .993 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{fig_pertype.pdf}
+\caption{Twelve traffic types with the largest recall drop from random to chronological evaluation (HGB).}
+\label{fig:pertype}
+\end{figure}
+
+\subsection{Is it leakage, drift, or duplicates?}
+\textbf{Temporal distance.} Control P, which trains on a random sample of the immediate past and tests on the same final block as T, reaches HGB macro-F1 of 0.745 (s.d.\ 0.0003 over 3 seeds), close to R (0.753) and well above T (0.709). The loss under T is thus associated with the \emph{gap} between the end of the training period and the test block, more than with the mere absence of future data. This is consistent with gradual drift within a capture, but our data cannot separate drift from capture-specific artefacts.
+
+\textbf{Duplicates.} 5,224 windows (2.6\%) are exact duplicates in feature space, and 1,203 distinct feature vectors carry more than one class label (label ambiguity). Removing duplicates before splitting changes HGB macro-F1 from 0.756 to 0.760 (R), 0.709 to 0.707 (T) and 0.710 to 0.721 (S). Duplicates are therefore not the main driver in this subsample.
+
+\textbf{Segment vs.\ chronological.} S and T give nearly the same macro-F1 (0.710 vs.\ 0.709 for HGB), i.e., holding out whole segments is no harder than holding out the tail of each capture here.
+
+\subsection{Safety-gated response}\label{sec:gate}
+We compare two calibrations of the gate on the same final test block with HGB: \emph{random-validation} (protocol P, 3 seeds) and \emph{chronological-validation} (protocol T). Table~\ref{tab:gate} shows both meet the 1\% aggregate miss budget approximately: 1.08\% (P) is marginally above target, 0.65\% (T) below. The random-validation gate auto-blocks slightly fewer benign flows (false-block 2.1\% vs.\ 2.9\%) and sends fewer flows to review (17.9\% vs.\ 20.5\%), i.e., it looks cheaper, at the cost of a slightly larger missed-attack share.
+
+The aggregate budget hides a skew. In both calibrations 4 of 33 attack types exceed the 1\% budget, all stealthy low-volume types: Recon-OSScan (miss rate 14.8\% under P vs.\ 9.0\% under T), MITM-ArpSpoofing (9.1\% vs.\ 5.4\%), Recon-PortScan (6.6\% vs.\ 4.2\%) and VulnerabilityScan (5.4\% vs.\ 4.0\%). A 1\% pooled miss budget therefore does not bound the risk for individual attack types, and the random-validation calibration is worse on each.
+
+\begin{table}[t]
+\caption{Gate on the final test block (HGB). P: thresholds from random validation (mean of 3 seeds); T: from chronological validation.}
+\label{tab:gate}
+\centering
+\begin{tabular}{lcc}
+\toprule
+ & P & T \\
+\midrule
+Auto-block share & .716 & .719 \\
+Human-review share & .179 & .205 \\
+Allow share & .104 & .076 \\
+Auto-block precision & .995 & .993 \\
+False-block rate (benign) & .021 & .029 \\
+Missed-attack rate & .0108 & .0065 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion and Limitations}\label{sec:limits}
+\textbf{What the results support.} On this benchmark, random splits overstate macro-F1 by an amount that depends on the model, hide a collapse concentrated in specific attack families, and can change which of two strong models looks better. A time-aware protocol is cheap to run and changes the conclusions, so we recommend reporting it alongside random splits.
+
+\textbf{Limitations.} (1) \emph{No wall-clock time.} Our ``time'' is capture order, assuming segment numbering follows capture order; if it does not, T and S measure distribution shift between arbitrary parts of a capture, which still tests generalisation beyond neighbouring windows but is not literally temporal. (2) \emph{Subsampling.} Results are on a systematic subsample (Sec.~III-A), not the full multi-million-window corpus. (3) \emph{One dataset.} We have not replicated on a second benchmark. (4) \emph{Single runs for S and T.} Their splits are deterministic and the tree models were run once; intervals are bootstrap over windows, which ignores autocorrelation. (5) \emph{No tuning.} Better-tuned or deep models might change magnitudes. (6) \emph{Lab data and offline gate.} Attacks are emulated in a testbed and the gate was evaluated offline, not deployed. (7) \emph{Label ambiguity.} 1,203 feature vectors have conflicting labels, which caps achievable accuracy. (8) The control P differs from T in training-set composition as well as temporal gap; we interpret it as suggestive.
+
+\section{Conclusion}
+Using order-preserving evaluation on CICIoT2023, we found that random splits inflate IoT intrusion-detection results by 0.016--0.045 macro-F1, that the loss concentrates in DoS and some web attacks, and that the gap tracks temporal distance rather than duplicates. A three-way safety gate meets its pooled miss budget but not per-type budgets for stealthy attacks, and a random validation set makes this worse. Future work: replicate on datasets with true timestamps, evaluate rolling-window decay, and calibrate the gate per attack family.
+
+\section*{Reproducibility}
+All code (streaming sampler, splits, experiments, gate, analysis) and the result tables are in the accompanying repository: \texttt{github.com/Yaswitha-Chinni/REPO-NAME-HERE}. The raw dataset is not redistributed; obtain it from the CICIoT2023 release.
+
+\begin{thebibliography}{00}
+\bibitem{neto2023} E.~C.~P. Neto, S.~Dadkhah, R.~Ferreira, A.~Zohourian, R.~Lu, and A.~A. Ghorbani, ``CICIoT2023: A real-time dataset and benchmark for large-scale attacks in IoT environment,'' \emph{Sensors}, vol.~23, no.~13, p.~5941, 2023.
+\bibitem{arp2022} D.~Arp \emph{et al.}, ``Dos and Don'ts of machine learning in computer security,'' in \emph{Proc.\ USENIX Security Symp.}, 2022.
+\bibitem{pendlebury2019} F.~Pendlebury, F.~Pierazzi, R.~Jordaney, J.~Kinder, and L.~Cavallaro, ``TESSERACT: Eliminating experimental bias in malware classification across space and time,'' in \emph{Proc.\ USENIX Security Symp.}, 2019.
+\bibitem{kapoor2023} S.~Kapoor and A.~Narayanan, ``Leakage and the reproducibility crisis in machine-learning-based science,'' \emph{Patterns}, vol.~4, no.~9, 2023.
+\bibitem{tavallaee2009} M.~Tavallaee, E.~Bagheri, W.~Lu, and A.~A. Ghorbani, ``A detailed analysis of the KDD CUP 99 data set,'' in \emph{Proc.\ IEEE Symp.\ Comput.\ Intell.\ Secur.\ Defense Appl.}, 2009.
+\bibitem{engelen2021} G.~Engelen, V.~Rimmer, and W.~Joosen, ``Troubleshooting an intrusion detection dataset: the CICIDS2017 case study,'' in \emph{Proc.\ IEEE Security and Privacy Workshops}, 2021.
+\bibitem{gama2014} J.~Gama, I.~\v{Z}liobait\.{e}, A.~Bifet, M.~Pechenizkiy, and A.~Bouchachia, ``A survey on concept drift adaptation,'' \emph{ACM Comput.\ Surv.}, vol.~46, no.~4, 2014.
+\bibitem{chow1970} C.~K. Chow, ``On optimum recognition error and reject tradeoff,'' \emph{IEEE Trans.\ Inf.\ Theory}, vol.~16, no.~1, pp.~41--46, 1970.
+\bibitem{geifman2017} Y.~Geifman and R.~El-Yaniv, ``Selective classification for deep neural networks,'' in \emph{Adv.\ Neural Inf.\ Process.\ Syst.}, 2017.
+\bibitem{pedregosa2011} F.~Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J.\ Mach.\ Learn.\ Res.}, vol.~12, pp.~2825--2830, 2011.
+\end{thebibliography}
+\end{document}

@@ -1,0 +1,82 @@
+{
+ "model": "RF",
+ "proto": "R",
+ "seed": 0,
+ "dedup": false,
+ "fit_s": 11.7,
+ "n_train": 139004,
+ "n_val": 29787,
+ "n_test": 29787,
+ "val": {
+  "macro_f1": 0.743772956116384,
+  "acc": 0.8030348809883506,
+  "per_class_recall": {
+   "Benign": 0.8767,
+   "BruteForce": 0.3467,
+   "DDoS": 0.9075,
+   "DoS": 0.6414,
+   "Mirai": 0.997,
+   "Recon": 0.5551,
+   "Spoofing": 0.7673,
+   "Web": 0.6721
+  },
+  "attack_recall": 0.9339812195021938,
+  "benign_recall": 0.8766666666666667
+ },
+ "test": {
+  "macro_f1": 0.7478269124270502,
+  "acc": 0.807164199147279,
+  "per_class_recall": {
+   "Benign": 0.8741,
+   "BruteForce": 0.3633,
+   "DDoS": 0.9115,
+   "DoS": 0.6578,
+   "Mirai": 0.9933,
+   "Recon": 0.5517,
+   "Spoofing": 0.764,
+   "Web": 0.6893
+  },
+  "attack_recall": 0.9354574158363063,
+  "benign_recall": 0.8740740740740741,
+  "macro_f1_ci": [
+   0.7414279878041342,
+   0.7535601842423759
+  ],
+  "per_attack_recall": {
+   "Backdoor_Malware": 0.772256728778468,
+   "Benign_Final": 0.8740740740740741,
+   "BrowserHijacking": 0.66,
+   "CommandInjection": 0.7966666666666666,
+   "DDoS-ACK_Fragmentation": 1.0,
+   "DDoS-HTTP_Flood": 0.825,
+   "DDoS-ICMP_Flood": 1.0,
+   "DDoS-ICMP_Fragmentation": 0.9977777777777778,
+   "DDoS-PSHACK_FLOOD": 0.9988888888888889,
+   "DDoS-RSTFINFLOOD": 1.0,
+   "DDoS-SYN_Flood": 0.8211111111111111,
+   "DDoS-SlowLoris": 0.9966666666666667,
+   "DDoS-SynonymousIP_Flood": 0.8977777777777778,
+   "DDoS-TCP_Flood": 0.6455555555555555,
+   "DDoS-UDP_Flood": 0.7544444444444445,
+   "DDoS-UDP_Fragmentation": 1.0,
+   "DNS_Spoofing": 0.7866666666666666,
+   "DictionaryBruteForce": 0.36333333333333334,
+   "DoS-HTTP_Flood": 0.8866666666666667,
+   "DoS-SYN_Flood": 0.36666666666666664,
+   "DoS-TCP_Flood": 0.66,
+   "DoS-UDP_Flood": 0.7177777777777777,
+   "MITM-ArpSpoofing": 0.7488888888888889,
+   "Mirai-greeth_flood": 0.9933333333333333,
+   "Mirai-greip_flood": 0.9955555555555555,
+   "Mirai-udpplain": 0.9911111111111112,
+   "Recon-HostDiscovery": 0.645,
+   "Recon-OSScan": 0.5066666666666667,
+   "Recon-PingSweep": 0.45427728613569324,
+   "Recon-PortScan": 0.6233333333333333,
+   "SqlInjection": 0.44,
+   "Uploading_Attack": 0.7872340425531915,
+   "VulnerabilityScan": 0.4866666666666667,
+   "XSS": 0.7660311958405546
+  }
+ }
+}
